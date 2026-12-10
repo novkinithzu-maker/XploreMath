@@ -757,7 +757,8 @@ function drawIcon(b, rows, x, y, outline, shadow) {
 }
 
 /* ---------- BUTTONS ---------- */
-const BW = 102, BH_PLAY = 22, BH = 18;
+const TOUCH_UI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);   // phones / tablets get bigger buttons and wider gaps
+const BW = TOUCH_UI ? 112 : 102, BH_PLAY = TOUCH_UI ? 30 : 22, BH = TOUCH_UI ? 24 : 18;
 function roundBox(b, x, y, w, h, c) {              // a rectangle with its 4 corner pixels cut off
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     if ((i === 0 || i === w - 1) && (j === 0 || j === h - 1)) continue;
@@ -1184,15 +1185,16 @@ function drawScene(b, L) {
   bush(b, 40, yh + 4, 26, 16, 75);
   bush(b, W - 52, yh + 6, 18, 13, 76);
   // ----- sparkles around the Play button -----
-  const sx = cx - 39, ex = cx + 39, sy = L.playY;
+  const sx = cx - Math.floor(BW / 2) + 12, ex = cx + Math.floor(BW / 2) - 12, sy = L.playY;
   const sp = (x, y, dir) => { [[0, 0, 4, 1], [dir > 0 ? 3 : 0, 0, 1, 3]].forEach(r => b.rect(x + r[0], y + r[1], r[2], r[3], 0xffe03a)); };
-  sp(sx - 9, sy + 2, 1); b.rect(sx - 10, sy + 8, 5, 1, 0xffe03a); sp(sx - 9, sy + 14, 1);
+  const sm = sy + Math.floor(BH_PLAY / 2) - 3, sb = sy + BH_PLAY - 8;
+  sp(sx - 9, sy + 2, 1); b.rect(sx - 10, sm, 5, 1, 0xffe03a); sp(sx - 9, sb, 1);
   const spr = (x, y) => { b.rect(x, y, 4, 1, 0xffe03a); b.rect(x, y, 1, 3, 0xffe03a); };
-  spr(ex + 6, sy + 2); b.rect(ex + 5, sy + 8, 5, 1, 0xffe03a); spr(ex + 6, sy + 14);
+  spr(ex + 6, sy + 2); b.rect(ex + 5, sm, 5, 1, 0xffe03a); spr(ex + 6, sb);
 }
 
 /* ---------- geometry shared by the scene and the on-screen buttons ---------- */
-const GAP = 3, CONTENT_H = TH + 4 + BH_PLAY + 4 * BH + 4 * GAP;     // title + buttons
+const GAP = TOUCH_UI ? 8 : 3, CONTENT_H = TH + 4 + BH_PLAY + 4 * BH + 4 * GAP;     // title + buttons
 function layout(LW, LH, bottomPad) {
   // bottomPad = spare room kept free under the buttons (phones), so Exit never slides off-screen
   const top = Math.max(2, Math.round((LH - (bottomPad || 0) - CONTENT_H) * 0.5));
@@ -1267,6 +1269,22 @@ return { Buf: Buf, drawScene: drawScene, drawTitle: drawTitle, drawButton: drawB
     place(titleC, L.title.x, L.title.y, L.title.w, L.title.h);
     btns.forEach((el, i) => place(el, L.buttons[i].x, L.buttons[i].y, L.buttons[i].w, L.buttons[i].h));
   }
+
+  // Tap guard: phones "snap" a tap that lands near a button's edge to the nearest clickable thing, so a tap on one
+  // button could fire its neighbour. Pointer events keep the real finger position, so check it against each button's
+  // true box and run the button that was really touched (or nothing if the tap was in a gap).
+  let lastPt = null;
+  function rememberPt(e) { lastPt = { x: e.clientX, y: e.clientY }; }
+  menu.addEventListener('pointerdown', rememberPt, true);
+  menu.addEventListener('pointerup', rememberPt, true);
+  function inside(el, p) { const r = el.getBoundingClientRect(); return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom; }
+  btns.forEach(b => b.addEventListener('click', function (e) {
+    if (!e.isTrusted || e.detail === 0 || !lastPt) return;   // keyboard / programmatic clicks pass straight through
+    if (inside(b, lastPt)) return;                            // the finger really was on this button
+    e.stopImmediatePropagation(); e.preventDefault();
+    const real = btns.filter(o => o !== b).find(o => inside(o, lastPt));
+    if (real) real.click();                                   // snapped to the wrong neighbour: run the right one
+  }, true));
 
   let queued = false;
   function schedule() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fitMenu(); }); }
